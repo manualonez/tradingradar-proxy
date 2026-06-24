@@ -1,19 +1,22 @@
 const express = require('express');
-const fetch = require('node-fetch');
 const cors = require('cors');
 const app = express();
-app.use(cors());
+
+app.use(cors({ origin: '*', methods: ['GET'] }));
 
 const API_KEY = process.env.TWELVE_KEY;
 
 app.get('/price/:symbol', async (req, res) => {
   try {
-    const url = `https://api.twelvedata.com/price?symbol=${req.params.symbol}&apikey=${API_KEY}`;
-    const data = await fetch(url).then(r => r.json());
+    const sym = decodeURIComponent(req.params.symbol);
+    const url = `https://api.twelvedata.com/price?symbol=${encodeURIComponent(sym)}&apikey=${API_KEY}`;
+    const response = await fetch(url);
+    const data = await response.json();
     res.json(data);
   } catch(e) {
     res.json({ price: null });
   }
 });
 
+app.get('/health', (req, res) => res.json({ status: 'ok' }));
 app.listen(process.env.PORT || 3000);
