@@ -4,6 +4,14 @@ const app = express();
 
 app.use(cors({ origin: '*', methods: ['GET'] }));
 
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.sendStatus(200);
+  next();
+});
+
 const API_KEY = process.env.TWELVE_KEY;
 
 app.get('/price/:symbol', async (req, res) => {
@@ -14,7 +22,7 @@ app.get('/price/:symbol', async (req, res) => {
     const data = await response.json();
     res.json(data);
   } catch(e) {
-    res.json({ price: null });
+    res.json({ price: null, error: e.message });
   }
 });
 
