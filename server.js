@@ -13,16 +13,60 @@ app.use((req, res, next) => {
 });
 
 const API_KEY = process.env.TWELVE_KEY;
+const TD = 'https://api.twelvedata.com';
+
+// Símbolos sin acceso confirmado en el plan actual de Twelve Data: se responde rápido sin gastar cupo de la API.
+const PLAN_RESTRICTED = new Set(['DJI', 'NDX', 'WTI/USD', 'XAG/USD']);
+
+async function tdGet(path) {
+  const r = await fetch(`${TD}${path}${path.includes('?') ? '&' : '?'}apikey=${API_KEY}`);
+  const d = await r.json();
+  if (d && d.status === 'error') throw new Error(d.message || 'twelvedata error');
+  return d;
+}
 
 app.get('/price/:symbol', async (req, res) => {
+  const sym = decodeURIComponent(req.params.symbol);
+  if (PLAN_RESTRICTED.has(sym)) return res.json({ price: null, error: 'plan_restricted' });
   try {
-    const sym = decodeURIComponent(req.params.symbol);
-    const url = `https://api.twelvedata.com/price?symbol=${encodeURIComponent(sym)}&apikey=${API_KEY}`;
-    const response = await fetch(url);
-    const data = await response.json();
+    const data = await tdGet(`/price?symbol=${encodeURIComponent(sym)}`);
     res.json(data);
-  } catch(e) {
+  } catch (e) {
     res.json({ price: null, error: e.message });
+  }
+});
+
+// Última vela YA CERRADA para un intervalo intradía/diario dado.
+app.get('/history/:symbol/:interval', async (req, res) => {
+  const sym = decodeURIComponent(req.params.symbol);
+  const interval = req.params.interval;
+  if (interval === 'pdpw') return; // manejado por la ruta siguiente
+  if (PLAN_RESTRICTED.has(sym)) return res.status(200).json({ h: null, l: null, c: null, error: 'plan_restricted' });
+  try {
+    const data = await tdGet(`/time_series?symbol=${encodeURIComponent(sym)}&interval=${interval}&outputsize=2`);
+    const closed = data && data.values && data.values[1]; // [0] puede seguir formándose; [1] es la última cerrada
+    if (!closed) return res.status(200).json({ h: null, l: null, c: null, error: 'no_data' });
+    res.json({ h: +closed.high, l: +closed.low, c: +closed.close });
+  } catch (e) {
+    res.status(200).json({ h: null, l: null, c: null, error: e.message });
+  }
+});
+
+// Máximo/mínimo del día y semana anteriores (D y W ya cerrados).
+app.get('/history/:symbol/pdpw', async (req, res) => {
+  const sym = decodeURIComponent(req.params.symbol);
+  if (PLAN_RESTRICTED.has(sym)) return res.status(200).json({ pdh: null, pdl: null, pwh: null, pwl: null, error: 'plan_restricted' });
+  try {
+    const [d, w] = await Promise.all([
+      tdGet(`/time_series?symbol=${encodeURIComponent(sym)}&interval=1day&outputsize=2`),
+      tdGet(`/time_series?symbol=${encodeURIComponent(sym)}&interval=1week&outputsize=2`)
+    ]);
+    const pd = d && d.values && d.values[1];
+    const pw = w && w.values && w.values[1];
+    if (!pd || !pw) return res.status(200).json({ pdh: null, pdl: null, pwh: null, pwl: null, error: 'no_data' });
+    res.json({ pdh: +pd.high, pdl: +pd.low, pwh: +pw.high, pwl: +pw.low });
+  } catch (e) {
+    res.status(200).json({ pdh: null, pdl: null, pwh: null, pwl: null, error: e.message });
   }
 });
 
